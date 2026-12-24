@@ -64,6 +64,7 @@ A fast and simple AI-powered safety equipment detector.
 * Real-time detection with YOLOv8 (`best.pt`).
 * Image, webcam, and video modes.
 * Simple inventory tracking.
+* API upload limits reject empty or oversized image/video payloads before inference; malformed images return a client error instead of reaching the detector.
 
 ## Project Structure
 

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import numpy as np
@@ -13,6 +13,9 @@ import tempfile
 
 # Initialize FastAPI app
 app = FastAPI(title="SpaceSavers API")
+
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_VIDEO_BYTES = 100 * 1024 * 1024
 
 # Add CORS middleware to allow requests from frontend
 app.add_middleware(
@@ -75,13 +78,31 @@ def get_class_names():
 async def root():
     return {"message": "Welcome to SpaceSavers Object Detection API"}
 
+async def read_limited_upload(file: UploadFile, max_bytes: int, kind: str) -> bytes:
+    """Read one upload within its endpoint limit and reject empty files."""
+    contents = await file.read(max_bytes + 1)
+    if not contents:
+        raise HTTPException(status_code=400, detail=f"{kind} upload is empty")
+    if len(contents) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"{kind} upload exceeds the size limit")
+    return contents
+
+
+def decode_image(contents: bytes):
+    """Decode an uploaded image and return None for corrupt or unsupported data."""
+    if not contents:
+        return None
+    encoded = np.frombuffer(contents, np.uint8)
+    return cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+
+
 @app.post("/detect")
 async def detect_objects(file: UploadFile = File(...)):
-    # Read image from request
-    contents = await file.read()
-    nparr = np.frombuffer(contents, np.uint8)
-    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-    
+    contents = await read_limited_upload(file, MAX_IMAGE_BYTES, "Image")
+    img = decode_image(contents)
+    if img is None:
+        raise HTTPException(status_code=400, detail="Upload is not a valid supported image")
+
     # Perform detection
     results = model.predict(img, conf=0.5)
     result = results[0]
@@ -122,10 +143,10 @@ async def detect_objects(file: UploadFile = File(...)):
 
 @app.post("/detect-video")
 async def detect_video(file: UploadFile = File(...)):
-    # Create a temporary file to store the uploaded video
+    contents = await read_limited_upload(file, MAX_VIDEO_BYTES, "Video")
+    # Create a temporary file to store the bounded upload.
     with tempfile.NamedTemporaryFile(delete=False, suffix='.mp4') as temp_file:
-        # Write the uploaded file to the temporary file
-        temp_file.write(await file.read())
+        temp_file.write(contents)
         temp_file_path = temp_file.name
     
     try:
